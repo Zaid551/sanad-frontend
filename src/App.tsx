@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Route, Routes } from "react-router-dom";
+import AuthPage from "./pages/AuthPage";
 
-function App() {
+function Dashboard() {
   const [isDark, setIsDark] = useState(false);
 
   const toggleTheme = () => {
@@ -33,6 +35,15 @@ function App() {
         </div>
       </div>
     </div>
+  );
+}
+
+function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Dashboard />} />
+      <Route path="/login" element={<AuthPage />} />
+    </Routes>
   );
 }
 
