@@ -1,23 +1,32 @@
-import { useState } from "react";
-import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { forwardRef, lazy, Suspense, useEffect, useState } from "react";
+import type { InputHTMLAttributes, ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowRight,
   Eye,
   EyeOff,
-  FlaskConical,
-  Headset,
+  LocateFixed,
   LogIn,
   Lock,
   Mail,
   MapPin,
   Navigation,
-  Pill,
+  Phone,
   Store,
   User,
   UserPlus,
 } from "lucide-react";
-import LocationPicker from "../components/LocationPicker";
+import {
+  loginSchema,
+  registerSchema,
+  type LoginValues,
+  type RegisterValues,
+} from "../schemas/authSchemas";
+// Leaflet is heavy — load it only when the register form's map is rendered
+const LocationPicker = lazy(() => import("../components/LocationPicker"));
 import Logo from "../components/Logo";
 
 type Mode = "signin" | "register";
@@ -30,9 +39,14 @@ type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
   label: string;
   icon: ReactNode;
   trailing?: ReactNode;
+  error?: string;
 };
 
-function Field({ label, icon, trailing, className, ...input }: FieldProps) {
+const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
+  { label, icon, trailing, error, className, ...input },
+  ref,
+) {
+  const errorId = input.id ? `${input.id}-error` : undefined;
   return (
     <div className={`space-y-1.5 ${className ?? ""}`}>
       <label htmlFor={input.id} className="flex items-center gap-1 text-sm font-semibold">
@@ -41,22 +55,37 @@ function Field({ label, icon, trailing, className, ...input }: FieldProps) {
       </label>
       <div className="relative">
         <span className="pointer-events-none absolute left-3 top-3 text-muted">{icon}</span>
-        <input {...input} className={`${inputClass} ${trailing ? "pr-10" : ""}`} />
+        <input
+          {...input}
+          ref={ref}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          className={`${inputClass} ${trailing ? "pr-10" : ""} ${error ? "border-danger!" : ""}`}
+        />
         {trailing && <span className="absolute right-3 top-3 text-muted">{trailing}</span>}
       </div>
+      {error && (
+        <p id={errorId} role="alert" className="text-xs font-medium text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
-}
+});
 
-function PasswordField({
-  label,
-  show,
-  onToggle,
-  ...input
-}: Omit<FieldProps, "icon" | "trailing" | "type"> & { show: boolean; onToggle: () => void }) {
+type PasswordFieldProps = Omit<FieldProps, "icon" | "trailing" | "type"> & {
+  show: boolean;
+  onToggle: () => void;
+};
+
+const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(function PasswordField(
+  { label, show, onToggle, ...input },
+  ref,
+) {
   return (
     <Field
       {...input}
+      ref={ref}
       label={label}
       type={show ? "text" : "password"}
       icon={<Lock size={18} />}
@@ -72,47 +101,107 @@ function PasswordField({
       }
     />
   );
-}
+});
 
 export default function AuthPage() {
+  const navigate = useNavigate();
+  const { profile, register, signIn } = useAuth();
   const [mode, setMode] = useState<Mode>("register");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [locating, setLocating] = useState(false);
+  const [geoError, setGeoError] = useState("");
 
-  const [signin, setSignin] = useState({ email: "", password: "" });
-  const [reg, setReg] = useState({
-    pharmacyName: "",
-    pharmacistName: "",
-    email: "",
-    password: "",
-    location: "",
-    latitude: "",
-    longitude: "",
+  const loginForm = useForm<LoginValues>({
+    resolver: zodResolver(loginSchema),
+    mode: "onTouched",
+    defaultValues: { email: "", password: "" },
   });
 
-  const setRegField = (key: keyof typeof reg) => (e: { target: { value: string } }) =>
-    setReg((prev) => ({ ...prev, [key]: e.target.value }));
+  const registerForm = useForm<RegisterValues>({
+    resolver: zodResolver(registerSchema),
+    mode: "onTouched",
+    defaultValues: {
+      pharmacyName: "",
+      pharmacistName: "",
+      email: "",
+      phone: "",
+      password: "",
+      location: "",
+      latitude: "",
+      longitude: "",
+    },
+  });
 
-  const handleSignin = (e: FormEvent) => {
-    e.preventDefault();
-    // TODO: call your login API (axios.post("/auth/login", signin))
-    console.log("signin payload:", signin);
-  };
+  const loginErrors = loginForm.formState.errors;
+  const regErrors = registerForm.formState.errors;
 
-  const handleRegister = (e: FormEvent) => {
-    e.preventDefault();
-    if (!reg.latitude || !reg.longitude) {
-      setError("Please pick the pharmacy location on the map.");
+  // The map picker and the lat/lng inputs share the same form values
+  const latitude = registerForm.watch("latitude");
+  const longitude = registerForm.watch("longitude");
+
+  const handleUseCurrentLocation = () => {
+    setGeoError("");
+
+    if (!("geolocation" in navigator)) {
+      setGeoError("Geolocation is not supported by your browser.");
       return;
     }
-    setError("");
-    const payload = {
-      ...reg,
-      latitude: parseFloat(reg.latitude),
-      longitude: parseFloat(reg.longitude),
-    };
-    // TODO: call your register API (axios.post("/auth/register", payload))
-    console.log("register payload:", payload);
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const latStr = pos.coords.latitude.toFixed(6);
+        const lngStr = pos.coords.longitude.toFixed(6);
+        const opts = { shouldValidate: true, shouldDirty: true } as const;
+
+        registerForm.setValue("latitude", latStr, opts);
+        registerForm.setValue("longitude", lngStr, opts);
+        setLocating(false);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGeoError("Location permission denied. Pick a point on the map or enter coordinates manually.");
+        } else {
+          setGeoError("Unable to retrieve your current location. Try again or pick on the map.");
+        }
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  };
+
+  // Signed-in users have no business on the auth page
+  useEffect(() => {
+    if (profile) navigate("/dashboard", { replace: true });
+  }, [profile, navigate]);
+
+  const handleSignin = async (values: LoginValues) => {
+    const ok = await signIn(values.email, values.password);
+    if (!ok) {
+      loginForm.setError("email", { message: "Invalid email or password." });
+      return;
+    }
+    navigate("/dashboard");
+  };
+
+  const handleRegister = async (values: RegisterValues) => {
+    const result = await register(
+      {
+        pharmacyName: values.pharmacyName,
+        pharmacistName: values.pharmacistName,
+        email: values.email,
+        phone: values.phone,
+        location: values.location,
+        latitude: parseFloat(values.latitude),
+        longitude: parseFloat(values.longitude),
+      },
+      values.password,
+    );
+    if (result === "duplicate") {
+      registerForm.setError("email", { message: "An account already exists for this email. Sign in instead." });
+      return;
+    }
+    navigate("/dashboard");
   };
 
   const tabClass = (active: boolean) =>
@@ -126,7 +215,7 @@ export default function AuthPage() {
       <div className="pointer-events-none absolute -bottom-20 -right-20 h-72 w-72 rounded-full bg-secondary/20 blur-3xl" />
 
       <div
-        className={`relative w-full overflow-hidden rounded-2xl bg-surface shadow-lg ${
+        className={`relative w-full animate-fade-up overflow-hidden rounded-2xl bg-surface shadow-lg ${
           mode === "register" ? "max-w-5xl" : "max-w-md"
         }`}
       >
@@ -156,7 +245,7 @@ export default function AuthPage() {
 
           {/* Sign in */}
           {mode === "signin" && (
-            <form className="space-y-4" onSubmit={handleSignin}>
+            <form className="space-y-4" noValidate onSubmit={loginForm.handleSubmit(handleSignin)}>
               <Field
                 id="signin-email"
                 label="Pharmacist Email"
@@ -164,8 +253,9 @@ export default function AuthPage() {
                 required
                 icon={<Mail size={18} />}
                 placeholder="clinic@sanad.health"
-                value={signin.email}
-                onChange={(e) => setSignin({ ...signin, email: e.target.value })}
+                autoComplete="email"
+                error={loginErrors.email?.message}
+                {...loginForm.register("email")}
               />
               <PasswordField
                 id="signin-password"
@@ -174,8 +264,9 @@ export default function AuthPage() {
                 placeholder="••••••••••••"
                 show={showPassword}
                 onToggle={() => setShowPassword((s) => !s)}
-                value={signin.password}
-                onChange={(e) => setSignin({ ...signin, password: e.target.value })}
+                autoComplete="current-password"
+                error={loginErrors.password?.message}
+                {...loginForm.register("password")}
               />
               <button
                 type="submit"
@@ -188,7 +279,11 @@ export default function AuthPage() {
 
           {/* Register: left = form, right = map */}
           {mode === "register" && (
-            <form className="grid gap-6 lg:grid-cols-2" onSubmit={handleRegister}>
+            <form
+              className="grid gap-6 lg:grid-cols-2"
+              noValidate
+              onSubmit={registerForm.handleSubmit(handleRegister)}
+            >
               {/* Left column */}
               <div className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -198,8 +293,8 @@ export default function AuthPage() {
                     required
                     icon={<Store size={18} />}
                     placeholder="Al-Karamah Pharmacy"
-                    value={reg.pharmacyName}
-                    onChange={setRegField("pharmacyName")}
+                    error={regErrors.pharmacyName?.message}
+                    {...registerForm.register("pharmacyName")}
                   />
                   <Field
                     id="reg-pharmacist"
@@ -207,30 +302,42 @@ export default function AuthPage() {
                     required
                     icon={<User size={18} />}
                     placeholder="Dr. Laila Haddad"
-                    value={reg.pharmacistName}
-                    onChange={setRegField("pharmacistName")}
+                    error={regErrors.pharmacistName?.message}
+                    {...registerForm.register("pharmacistName")}
                   />
                 </div>
                 <Field
-                  id="reg-email"
-                  label="Pharmacist Email"
-                  type="email"
-                  required
-                  icon={<Mail size={18} />}
-                  placeholder="pharmacist@sanad.health"
-                  value={reg.email}
-                  onChange={setRegField("email")}
-                />
+                    id="reg-email"
+                    label="Pharmacist Email"
+                    type="email"
+                    required
+                    icon={<Mail size={18} />}
+                    placeholder="pharmacist@sanad.health"
+                    error={regErrors.email?.message}
+                    {...registerForm.register("email")}
+                  />
+                <Field
+                    id="reg-phone"
+                    label="Phone Number"
+                    type="tel"
+                    required
+                    icon={<Phone size={18} />}
+                    placeholder="+963 9XX XXX XXX"
+                    autoComplete="tel"
+                    error={regErrors.phone?.message}
+                    {...registerForm.register("phone")}
+                  />
                 <PasswordField
                   id="reg-password"
                   label="Password"
                   required
                   minLength={8}
                   placeholder="At least 8 characters"
+                  autoComplete="new-password"
                   show={showPassword}
                   onToggle={() => setShowPassword((s) => !s)}
-                  value={reg.password}
-                  onChange={setRegField("password")}
+                  error={regErrors.password?.message}
+                  {...registerForm.register("password")}
                 />
                 <Field
                   id="reg-location"
@@ -238,21 +345,47 @@ export default function AuthPage() {
                   required
                   icon={<MapPin size={18} />}
                   placeholder="City / Village / Street"
-                  value={reg.location}
-                  onChange={setRegField("location")}
+                  error={regErrors.location?.message}
+                  {...registerForm.register("location")}
                 />
               </div>
 
               {/* Right column: map + coordinates */}
               <div className="flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold">Map Coordinates</span>
+                  <button
+                    type="button"
+                    onClick={handleUseCurrentLocation}
+                    disabled={locating}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-semibold text-foreground transition hover:border-ring disabled:opacity-60"
+                  >
+                    <LocateFixed size={14} />
+                    {locating ? "Detecting location..." : "Use Current Location"}
+                  </button>
+                </div>
+                {geoError && (
+                  <p role="alert" className="text-xs font-medium text-danger">
+                    {geoError}
+                  </p>
+                )}
                 <div className="min-h-0 flex-1">
-                  <LocationPicker
-                    lat={reg.latitude}
-                    lng={reg.longitude}
-                    onChange={(latitude, longitude) =>
-                      setReg((p) => ({ ...p, latitude, longitude }))
+                  <Suspense
+                    fallback={
+                      <div className="min-h-72 w-full flex-1 animate-pulse rounded-xl border border-border-strong bg-surface-secondary/60" />
                     }
-                  />
+                  >
+                    <LocationPicker
+                      lat={latitude}
+                      lng={longitude}
+                      onChange={(lat, lng) => {
+                        setGeoError("");
+                        const opts = { shouldValidate: true, shouldDirty: true } as const;
+                        registerForm.setValue("latitude", lat, opts);
+                        registerForm.setValue("longitude", lng, opts);
+                      }}
+                    />
+                  </Suspense>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field
@@ -264,9 +397,9 @@ export default function AuthPage() {
                     max={90}
                     required
                     icon={<Navigation size={18} />}
-                    placeholder="31.953900"
-                    value={reg.latitude}
-                    onChange={setRegField("latitude")}
+                    placeholder="35.531700"
+                    error={regErrors.latitude?.message}
+                    {...registerForm.register("latitude")}
                   />
                   <Field
                     id="reg-lng"
@@ -277,16 +410,15 @@ export default function AuthPage() {
                     max={180}
                     required
                     icon={<Navigation size={18} className="rotate-90" />}
-                    placeholder="35.910600"
-                    value={reg.longitude}
-                    onChange={setRegField("longitude")}
+                    placeholder="35.791500"
+                    error={regErrors.longitude?.message}
+                    {...registerForm.register("longitude")}
                   />
                 </div>
               </div>
 
               {/* Submit spans both columns */}
-              <div className="space-y-2 lg:col-span-2">
-                {error && <p className="text-sm font-medium text-danger">{error}</p>}
+              <div className="lg:col-span-2">
                 <button type="submit" className="btn-primary h-11 w-full">
                   Register Pharmacy <ArrowRight size={16} />
                 </button>

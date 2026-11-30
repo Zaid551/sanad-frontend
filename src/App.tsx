@@ -1,48 +1,49 @@
-import { useState } from "react";
+import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
-import AuthPage from "./pages/AuthPage";
+import MainLayout from "./layouts/MainLayout";
+import DashboardLayout from "./layouts/DashboardLayout";
+import RequireAuth from "./components/RequireAuth";
+import PageLoader from "./components/ui/PageLoader";
+import HomePage from "./pages/HomePage";
 
-function Dashboard() {
-  const [isDark, setIsDark] = useState(false);
-
-  const toggleTheme = () => {
-    document.documentElement.classList.toggle("dark");
-    setIsDark(!isDark);
-  };
-
-  return (
-    <div className="min-h-screen bg-background p-10 text-foreground transition-theme">
-      <button
-        onClick={toggleTheme}
-        className="rounded-md bg-primary px-5 py-3 text-primary-foreground"
-      >
-        {isDark ? "Switch to Light ☀️" : "Switch to Dark 🌙"}
-      </button>
-
-      <div className="surface-card mt-8 p-6">
-        <h1 className="font-display text-3xl font-bold text-primary">
-          Sanad Dashboard
-        </h1>
-
-        <p className="mt-3 text-muted">
-          Pharmacy Inventory Management System
-        </p>
-
-        <div className="mt-6 flex gap-3">
-          <span className="status-badge status-success">Available</span>
-          <span className="status-badge status-warning">Low Stock</span>
-          <span className="status-badge status-danger">Expired</span>
-        </div>
-      </div>
-    </div>
-  );
-}
+// Route-level code splitting: each page ships as its own chunk
+const AboutPage = lazy(() => import("./pages/AboutPage"));
+const AuthPage = lazy(() => import("./pages/AuthPage"));
+const OverviewPage = lazy(() => import("./pages/dashboard/OverviewPage"));
+const InventoryPage = lazy(() => import("./pages/dashboard/InventoryPage"));
+const AlertsPage = lazy(() => import("./pages/dashboard/AlertsPage"));
+const ExchangePage = lazy(() => import("./pages/dashboard/ExchangePage"));
 
 function App() {
   return (
     <Routes>
-      <Route path="/" element={<Dashboard />} />
-      <Route path="/login" element={<AuthPage />} />
+      <Route element={<MainLayout />}>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/about" element={<AboutPage />} />
+      </Route>
+
+      <Route
+        path="/login"
+        element={
+          <Suspense fallback={<PageLoader className="min-h-screen" />}>
+            <AuthPage />
+          </Suspense>
+        }
+      />
+
+      <Route
+        path="/dashboard"
+        element={
+          <RequireAuth>
+            <DashboardLayout />
+          </RequireAuth>
+        }
+      >
+        <Route index element={<OverviewPage />} />
+        <Route path="inventory" element={<InventoryPage />} />
+        <Route path="alerts" element={<AlertsPage />} />
+        <Route path="exchange" element={<ExchangePage />} />
+      </Route>
     </Routes>
   );
 }

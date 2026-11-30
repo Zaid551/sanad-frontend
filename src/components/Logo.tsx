@@ -1,15 +1,12 @@
 import type { ImgHTMLAttributes } from "react";
 
 export interface LogoProps {
-  /** إظهار مؤشر النبض أعلى يمين الشعار */
   showBadge?: boolean;
-  /** نص بديل للصورة لسهولة الوصول */
   alt?: string;
-  /** كلاسات إضافية للحاوية الخارجية */
+  href?: string;
+  asLink?: boolean;
   className?: string;
-  /** كلاسات إضافية لصورة الشعار */
   imgClassName?: string;
-  /** خصائص إضافية تُمرر إلى وسم img */
   imgProps?: Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "alt" | "className">;
 }
 
@@ -19,14 +16,14 @@ const DEFAULT_LOGO_SRC =
 export function Logo({
   showBadge = true,
   alt = "Sanad Logo",
+  href = "/",
+  asLink = true,
   className = "",
   imgClassName = "",
   imgProps,
 }: LogoProps) {
-  return (
-    <div
-      className={`relative flex items-center justify-center p-2 rounded-xl bg-surface-secondary shadow-sm ${className}`.trim()}
-    >
+  const content = (
+    <>
       <img
         src={DEFAULT_LOGO_SRC}
         alt={alt}
@@ -40,7 +37,27 @@ export function Logo({
           <span className="relative inline-flex rounded-full h-3 w-3 bg-primary" />
         </span>
       )}
-    </div>
+    </>
+  );
+
+  if (!asLink) {
+    return (
+      <span
+        className={`relative inline-flex items-center justify-center p-2 rounded-xl bg-surface-secondary shadow-sm ${className}`.trim()}
+      >
+        {content}
+      </span>
+    );
+  }
+
+  return (
+    <a
+      href={href}
+      aria-label={alt}
+      className={`group relative inline-flex items-center justify-center p-2 rounded-xl bg-surface-secondary shadow-sm transition-transform duration-150 hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${className}`.trim()}
+    >
+      {content}
+    </a>
   );
 }
 
